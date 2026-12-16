@@ -1,0 +1,90 @@
+services:
+  orders-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: market
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+      - ./db/orders.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "market", "-d", "orders"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  payments-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: market
+    volumes:
+      - payments-data:/var/lib/postgresql/data
+      - ./db/payments.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "market", "-d", "payments"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  broker:
+    image: rabbitmq:4-management-alpine
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: market
+      RABBITMQ_DEFAULT_PASS: market
+    volumes:
+      - broker-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  orders:
+    build:
+      context: .
+      args:
+        SERVICE: orders
+    environment:
+      ADDR: ":8081"
+      DATABASE_URL: "postgres://market:market@orders-db:5432/orders?sslmode=disable"
+      AMQP_URL: "amqp://market:market@broker:5672/"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+
+  payments:
+    build:
+      context: .
+      args:
+        SERVICE: payments
+    environment:
+      ADDR: ":8082"
+      DATABASE_URL: "postgres://market:market@payments-db:5432/payments?sslmode=disable"
+      AMQP_URL: "amqp://market:market@broker:5672/"
+    depends_on:
+      payments-db:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      args:
+        SERVICE: gateway
+    environment:
+      ADDR: ":8080"
+      ORDERS_URL: "http://orders:8081"
+      PAYMENTS_URL: "http://payments:8082"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - orders
+      - payments
+
+volumes:
+  orders-data:
+  payments-data:
+  broker-data:
